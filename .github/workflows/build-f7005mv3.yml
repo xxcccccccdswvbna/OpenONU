@@ -112,6 +112,7 @@ jobs:
             echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
             echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005mv3=y"
             cat configs/f7005mv3.config
+            echo 'CONFIG_DEVEL=y'
             echo 'CONFIG_CCACHE=y'
             echo 'CONFIG_VERSIONOPT=y'
             echo 'CONFIG_VERSION_DIST="OpenONU-F7005MV3"'
