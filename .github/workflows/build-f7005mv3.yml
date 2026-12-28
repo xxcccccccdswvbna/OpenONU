@@ -1,0 +1,190 @@
+name: Build F7005MV3 only
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-f7005mv3.yml"
+      - "configs/zte.config"
+      - "configs/f7005mv3.config"
+      - "target/linux/zte/**"
+      - "package/**"
+      - "feeds.conf.default"
+      - "scripts/**"
+      - "include/**"
+      - "toolchain/**"
+      - "rules.mk"
+      - "Config.in"
+      - "Makefile"
+
+concurrency:
+  group: f7005mv3-build
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    name: Build ZTE ZXHN F7005MV3 (Linux 7.4)
+    env:
+      TZ: Asia/Shanghai
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 5G
+
+    steps:
+      - name: Free runner disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Restore download and compiler caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            dl
+            .ccache
+          key: f7005mv3-${{ runner.os }}-${{ hashFiles('configs/zte.config', 'configs/f7005mv3.config', '.github/workflows/build-f7005mv3.yml') }}-${{ github.run_id }}
+          restore-keys: |
+            f7005mv3-${{ runner.os }}-${{ hashFiles('configs/zte.config', 'configs/f7005mv3.config', '.github/workflows/build-f7005mv3.yml') }}-
+            f7005mv3-${{ runner.os }}-
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang llvm lld dwarves flex bison g++ gawk gettext git ccache libncurses-dev libssl-dev libelf-dev libdw-dev libzstd-dev zlib1g-dev python3-dev python3-setuptools python3-pyelftools swig rsync unzip wget curl file time xsltproc zstd xz-utils cmake ninja-build pkg-config cpio bc kmod libgnutls28-dev uuid-dev device-tree-compiler u-boot-tools
+          ccache --max-size="${CCACHE_MAXSIZE}"
+          ccache --show-stats
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          python3 scripts/patch-feeds.py --strict
+          ./scripts/feeds update -i
+          ./scripts/feeds install -a
+
+      - name: Configure only F7005MV3
+        run: |
+          BUILD_TIME="$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')"
+          echo "BUILD_TIME=$BUILD_TIME" >> "$GITHUB_ENV"
+          {
+            echo "CONFIG_TARGET_zte=y"
+            echo "CONFIG_TARGET_zte_zx279133=y"
+            echo "CONFIG_TARGET_MULTI_PROFILE=y"
+            echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005mv3=y"
+            cat configs/zte.config
+            cat configs/f7005mv3.config
+            echo 'CONFIG_CCACHE=y'
+            echo 'CONFIG_VERSIONOPT=y'
+            echo 'CONFIG_VERSION_DIST="OpenONU-F7005MV3"'
+            echo 'CONFIG_VERSION_MANUFACTURER="OpenONU"'
+            echo 'CONFIG_VERSION_PRODUCT="ZXHN-F7005MV3"'
+            echo 'CONFIG_VERSION_HOME_URL="https://github.com/xxcccccccdswvbna/OpenONU"'
+            echo "CONFIG_VERSION_NUMBER=\"$BUILD_TIME\""
+          } > .config
+          make defconfig
+
+          assert_cfg() {
+            grep -q "^$1$" .config || {
+              echo "MISSING CONFIG: $1"
+              grep -F "${1%%=*}" .config || true
+              exit 1
+            }
+          }
+          assert_cfg 'CONFIG_TARGET_zte_zx279133=y'
+          assert_cfg 'CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005mv3=y'
+          assert_cfg 'CONFIG_LINUX_7_4=y'
+          assert_cfg 'CONFIG_TARGET_MULTI_PROFILE=y'
+          assert_cfg 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-zte-npu=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-zte-npu-pon=y'
+          assert_cfg 'CONFIG_PACKAGE_zte-pon-tools=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-app-zte-pon=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-theme-openonu=y'
+          assert_cfg 'CONFIG_PACKAGE_dae=y'
+          assert_cfg 'CONFIG_PACKAGE_honk=y'
+          assert_cfg 'CONFIG_PACKAGE_adguardhome=y'
+          assert_cfg 'CONFIG_PACKAGE_nlbwmon=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-app-nlbwmon=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y'
+          assert_cfg 'CONFIG_PACKAGE_mosquitto-ssl=y'
+          assert_cfg 'CONFIG_CCACHE=y'
+
+          COUNT="$(grep -c '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config || true)"
+          test "$COUNT" -eq 1 || {
+            echo "Expected exactly one enabled device profile, found $COUNT"
+            grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config || true
+            exit 1
+          }
+          echo "=== Device profile ==="
+          grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config
+          echo "=== Selected additional services ==="
+          grep -E '^(CONFIG_PACKAGE_(adguardhome|nlbwmon|luci-app-nlbwmon|luci-i18n-nlbwmon-zh-cn|mosquitto-ssl)=)' .config
+          echo "=== Firmware version ==="
+          grep '^CONFIG_VERSION_' .config
+
+      - name: Download sources
+        run: |
+          make download -j8 || make download -j1 V=s
+
+      - name: Compile firmware
+        run: |
+          ccache -z
+          env -u CI -u GITHUB_ACTIONS make -j"$(nproc)" || env -u CI -u GITHUB_ACTIONS make -j1 V=s
+          ccache --show-stats
+          df -h
+
+      - name: Validate and prepare firmware
+        run: |
+          mkdir -p release_out
+          find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005mv3*squashfs-sysupgrade.bin' -exec cp -v {} release_out/ \;
+          IMAGE_COUNT="$(find release_out -maxdepth 1 -type f -name '*.bin' | wc -l)"
+          test "$IMAGE_COUNT" -eq 1 || {
+            echo "Expected exactly one F7005MV3 sysupgrade image, got $IMAGE_COUNT"
+            find bin/targets/zte/zx279133 -maxdepth 1 -type f -printf '%f\n'
+            exit 1
+          }
+          cat > release_out/BUILD-INFO.txt <<EOF
+          Device: ZTE ZXHN F7005MV3
+          Profile: zte_f7005mv3
+          SoC: ZX279133
+          Flash: NAND-UBI
+          Kernel: Linux 7.4 Final
+          Build time: $BUILD_TIME (Asia/Shanghai, UTC+8)
+          Source commit: $GITHUB_SHA
+          Services: AdGuard Home (installed, no automatic DNS takeover), nlbwmon + Simplified Chinese LuCI, Mosquitto MQTT broker, upstream DAE + Honk
+          EOF
+          cd release_out
+          sha256sum *.bin BUILD-INFO.txt > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="f7005mv3-${BUILD_TIME}-r${GITHUB_RUN_NUMBER}"
+          TITLE="OpenONU F7005MV3 Linux 7.4 Final - ${BUILD_TIME}"
+          cat > release-notes.md <<EOF
+          ## ZTE ZXHN F7005MV3
+          - Profile: `zte_f7005mv3`
+          - SoC: ZX279133; NAND-UBI
+          - Kernel: Linux 7.4 Final
+          - Build time: ${BUILD_TIME} (Asia/Shanghai, UTC+8)
+          - Source commit: ${GITHUB_SHA}
+          - Includes: upstream ZTE PON/NPU stack, DAE, Honk, AdGuard Home (installed without automatic DNS takeover), nlbwmon with Simplified Chinese LuCI, and Mosquitto MQTT broker.
+          - This release contains only the F7005MV3 sysupgrade image, build information, and SHA256 checksums.
+
+          **Flashing warning:** back up optical calibration and board identity partitions (BOSA, RI, factory, reservearea, parameter tags, WLAN and usercfg). Never cross-flash another board or SoC.
+          EOF
+          gh release create "$TAG" release_out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
