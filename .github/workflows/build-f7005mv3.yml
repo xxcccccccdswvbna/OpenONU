@@ -122,16 +122,14 @@ jobs:
           } > .config
 
           # Exclude WireGuard defaults only in this F7005MV3 build workspace.
-          sed -i \
-            -e '/^[[:space:]]*kmod-wireguard \\$/d' \
-            -e '/^[[:space:]]*wireguard-tools \\$/d' \
-            -e '/^[[:space:]]*luci-proto-wireguard \\$/d' \
-            target/linux/zte/zx279133/target.mk
-          if grep -Eq '^[[:space:]]*(kmod-wireguard|wireguard-tools|luci-proto-wireguard) \\' target/linux/zte/zx279133/target.mk; then
+          sed -i -e '/kmod-wireguard/d' -e '/wireguard-tools/d' -e '/luci-proto-wireguard/d' target/linux/zte/zx279133/target.mk
+          if grep -Ei 'kmod-wireguard|wireguard-tools|luci-proto-wireguard' target/linux/zte/zx279133/target.mk; then
             echo "Failed to remove WireGuard defaults from F7005MV3 build workspace"
             exit 1
           fi
           make defconfig
+          echo "=== WireGuard selections after defconfig ==="
+          grep -Ei 'wireguard' .config || true
 
           assert_cfg() {
             grep -q "^$1$" .config || {
