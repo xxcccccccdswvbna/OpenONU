@@ -111,9 +111,6 @@ jobs:
             echo "CONFIG_TARGET_MULTI_PROFILE=y"
             echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
             echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005mv3=y"
-            # Keep the shared ZTE profile intact for other builds, but strip proxy/VPN
-            # selections when composing this F7005MV3-only firmware.
-            grep -Ev '^CONFIG_PACKAGE_(dae|dae-geoip|dae-geosite|honk|luci-lib-daeuniverse|luci-i18n-daeuniverse-zh-cn|luci-app-dae|luci-app-honk|kmod-wireguard|wireguard-tools|luci-proto-wireguard|tailscale)=' configs/zte.config
             cat configs/f7005mv3.config
             echo 'CONFIG_CCACHE=y'
             echo 'CONFIG_VERSIONOPT=y'
