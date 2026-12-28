@@ -145,7 +145,6 @@ jobs:
           assert_cfg 'CONFIG_PACKAGE_nlbwmon=y'
           assert_cfg 'CONFIG_PACKAGE_luci-app-nlbwmon=y'
           assert_cfg 'CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y'
-          assert_cfg 'CONFIG_PACKAGE_mosquitto-ssl=y'
           assert_cfg '# CONFIG_PACKAGE_honk is not set'
           assert_cfg '# CONFIG_PACKAGE_luci-app-honk is not set'
           assert_cfg '# CONFIG_PACKAGE_kmod-wireguard is not set'
@@ -163,7 +162,7 @@ jobs:
           echo "=== Device profile ==="
           grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config
           echo "=== Selected additional services ==="
-          grep -E '^(CONFIG_PACKAGE_(adguardhome|nlbwmon|luci-app-nlbwmon|luci-i18n-nlbwmon-zh-cn|mosquitto-ssl)=)' .config
+          grep -E '^(CONFIG_PACKAGE_(adguardhome|nlbwmon|luci-app-nlbwmon|luci-i18n-nlbwmon-zh-cn)=)' .config
           echo "=== Firmware version ==="
           grep '^CONFIG_VERSION_' .config
 
@@ -196,7 +195,7 @@ jobs:
           Kernel: Linux 7.4 Final
           Build time: $BUILD_TIME (Asia/Shanghai, UTC+8)
           Source commit: $GITHUB_SHA
-          Services: AdGuard Home (installed, no automatic DNS takeover), nlbwmon + Simplified Chinese LuCI, Mosquitto MQTT broker, ShellCrash management scripts (core not bundled); DAE/Honk/WireGuard/Tailscale excluded
+          Services: AdGuard Home (installed, no automatic DNS takeover), nlbwmon + Simplified Chinese LuCI, ShellCrash management scripts (core not bundled); DAE/Honk/WireGuard/Tailscale/Mosquitto excluded
           EOF
           cd release_out
           sha256sum *.bin BUILD-INFO.txt > SHA256SUMS.txt
@@ -216,7 +215,7 @@ jobs:
           - Kernel: Linux 7.4 Final
           - Build time: ${BUILD_TIME} (Asia/Shanghai, UTC+8)
           - Source commit: ${GITHUB_SHA}
-          - Includes: upstream ZTE PON/NPU stack and AdGuard Home (installed without automatic DNS takeover), nlbwmon with Simplified Chinese LuCI, Mosquitto MQTT broker, and ShellCrash management scripts. DAE, Honk, WireGuard, and Tailscale are excluded. ShellCrash Mihomo/Sing-box core binaries are not bundled; install/select a core after flashing.
+          - Includes: upstream ZTE PON/NPU stack and AdGuard Home (installed without automatic DNS takeover), nlbwmon with Simplified Chinese LuCI, and ShellCrash management scripts. DAE, Honk, WireGuard, Tailscale, and Mosquitto are excluded. ShellCrash Mihomo/Sing-box core binaries are not bundled; install/select a core after flashing.
           - This release contains only the F7005MV3 sysupgrade image, build information, and SHA256 checksums.
 
           **Flashing warning:** back up optical calibration and board identity partitions (BOSA, RI, factory, reservearea, parameter tags, WLAN and usercfg). Never cross-flash another board or SoC.
