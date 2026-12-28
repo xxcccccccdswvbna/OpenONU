@@ -122,24 +122,15 @@ jobs:
           } > .config
 
           # Exclude WireGuard defaults only in this F7005MV3 build workspace.
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path("target/linux/zte/zx279133/target.mk")
-          lines = path.read_text().splitlines(keepends=True)
-          unwanted = {"kmod-wireguard \\", "wireguard-tools \\", "luci-proto-wireguard \\"}
-          found = set()
-          kept = []
-          for line in lines:
-              if line.strip() in unwanted:
-                  found.add(line.strip())
-                  continue
-              kept.append(line)
-          if found != unwanted:
-              raise SystemExit(f"WireGuard defaults mismatch; found: {sorted(found)}")
-          path.write_text("".join(kept))
-          print("Removed WireGuard defaults for this F7005MV3 build only.")
-          PY
-
+          sed -i \
+            -e '/^[[:space:]]*kmod-wireguard \\$/d' \
+            -e '/^[[:space:]]*wireguard-tools \\$/d' \
+            -e '/^[[:space:]]*luci-proto-wireguard \\$/d' \
+            target/linux/zte/zx279133/target.mk
+          if grep -Eq '^[[:space:]]*(kmod-wireguard|wireguard-tools|luci-proto-wireguard) \\' target/linux/zte/zx279133/target.mk; then
+            echo "Failed to remove WireGuard defaults from F7005MV3 build workspace"
+            exit 1
+          fi
           make defconfig
 
           assert_cfg() {
