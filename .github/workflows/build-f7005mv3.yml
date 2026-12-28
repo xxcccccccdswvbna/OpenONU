@@ -3,7 +3,7 @@ name: Build F7005MV3 only
 on:
   workflow_dispatch:
   schedule:
-    - cron: "23 21 * * *"  # 每日 05:23 北京时间，上游同步(04:23)之后构建
+    - cron: "23 21 * * *" # 每日北京时间 05:23，上游同步后构建
   push:
     branches: [main]
     paths:
@@ -82,11 +82,10 @@ jobs:
           curl -fL --retry 3 --retry-delay 2 \
             https://raw.githubusercontent.com/juewuy/ShellCrash/dev/ShellCrash.tar.gz \
             -o /tmp/ShellCrash.tar.gz
-          tar -tzf /tmp/ShellCrash.tar.gz | head -40
           mkdir -p /tmp/shellcrash-extract
           tar -xzf /tmp/ShellCrash.tar.gz -C /tmp/shellcrash-extract
           MENU="$(find /tmp/shellcrash-extract -name menu.sh -print -quit)"
-          test -n "$MENU" || { echo "menu.sh not found in ShellCrash.tar.gz"; find /tmp/shellcrash-extract -maxdepth 3 | head -50; exit 1; }
+          test -n "$MENU" || { echo "menu.sh not found in ShellCrash.tar.gz"; find /tmp/shellcrash-extract -maxdepth 3; exit 1; }
           cp -a "$(dirname "$MENU")/." files/etc/ShellCrash/
           test -s files/etc/ShellCrash/menu.sh
           test -s files/etc/ShellCrash/init.sh
@@ -98,3 +97,142 @@ jobs:
             sh "$CRASHDIR/init.sh" || exit $?
           fi
           exec "$CRASHDIR/menu.sh" "$@"
+          EOF
+          chmod 0755 files/usr/bin/crash
+          test -s files/usr/bin/crash
+
+      - name: Configure only F7005MV3
+        run: |
+          BUILD_TIME="$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')"
+          echo "BUILD_TIME=$BUILD_TIME" >> "$GITHUB_ENV"
+          {
+            echo "CONFIG_TARGET_zte=y"
+            echo "CONFIG_TARGET_zte_zx279133=y"
+            echo "CONFIG_TARGET_MULTI_PROFILE=y"
+            echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
+            echo "CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005mv3=y"
+            cat configs/zte.config
+            cat configs/f7005mv3.config
+            echo 'CONFIG_CCACHE=y'
+            echo 'CONFIG_VERSIONOPT=y'
+            echo 'CONFIG_VERSION_DIST="OpenONU-F7005MV3"'
+            echo 'CONFIG_VERSION_MANUFACTURER="OpenONU"'
+            echo 'CONFIG_VERSION_PRODUCT="ZXHN-F7005MV3"'
+            echo 'CONFIG_VERSION_HOME_URL="https://github.com/xxcccccccdswvbna/OpenONU"'
+            echo "CONFIG_VERSION_NUMBER=\"$BUILD_TIME\""
+          } > .config
+          make defconfig
+
+          assert_cfg() {
+            grep -q "^$1$" .config || {
+              echo "MISSING CONFIG: $1"
+              grep -F "${1%%=*}" .config || true
+              exit 1
+            }
+          }
+          assert_cfg 'CONFIG_TARGET_zte_zx279133=y'
+          assert_cfg 'CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005mv3=y'
+          assert_cfg 'CONFIG_LINUX_7_4=y'
+          assert_cfg 'CONFIG_TARGET_MULTI_PROFILE=y'
+          assert_cfg 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-zte-npu=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-zte-npu-pon=y'
+          assert_cfg 'CONFIG_PACKAGE_zte-pon-tools=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-app-zte-pon=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-theme-openonu=y'
+          assert_cfg 'CONFIG_PACKAGE_adguardhome=y'
+          assert_cfg 'CONFIG_PACKAGE_nlbwmon=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-app-nlbwmon=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y'
+          assert_cfg 'CONFIG_CCACHE=y'
+
+          for unwanted in dae honk tailscale wireguard-tools mosquitto-ssl; do
+            if grep -q "^CONFIG_PACKAGE_${unwanted}=y$" .config; then
+              echo "Unexpected package enabled: ${unwanted}"
+              exit 1
+            fi
+          done
+
+          COUNT="$(grep -c '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config || true)"
+          test "$COUNT" -eq 1 || {
+            echo "Expected exactly one enabled device profile, found $COUNT"
+            grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config || true
+            exit 1
+          }
+          echo "=== Device profile ==="
+          grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config
+          echo "=== Selected F7005MV3 services ==="
+          grep -E '^(CONFIG_PACKAGE_(adguardhome|nlbwmon|luci-app-nlbwmon|luci-i18n-nlbwmon-zh-cn)=)' .config
+          echo "=== ShellCrash files ==="
+          ls -lh files/usr/bin/crash files/etc/ShellCrash/
+          echo "=== Firmware version ==="
+          grep '^CONFIG_VERSION_' .config
+
+      - name: Download sources
+        run: |
+          make download -j8 || make download -j1 V=s
+
+      - name: Compile firmware
+        run: |
+          ccache -z
+          env -u CI -u GITHUB_ACTIONS make -j"$(nproc)" || env -u CI -u GITHUB_ACTIONS make -j1 V=s
+          ccache --show-stats
+          df -h
+
+      - name: Validate and prepare firmware
+        run: |
+          set -eux
+          mkdir -p release_out
+          find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005mv3*squashfs-sysupgrade.bin' -exec cp -v {} release_out/ \;
+          IMAGE_COUNT="$(find release_out -maxdepth 1 -type f -name '*.bin' | wc -l)"
+          test "$IMAGE_COUNT" -eq 1 || {
+            echo "Expected exactly one F7005MV3 sysupgrade image, got $IMAGE_COUNT"
+            find bin/targets/zte/zx279133 -maxdepth 1 -type f -printf '%f\\n'
+            exit 1
+          }
+          cat > release_out/BUILD-INFO.txt <<EOF
+          Device: ZTE ZXHN F7005MV3
+          Profile: zte_f7005mv3
+          SoC: ZX279133
+          Flash: NAND-UBI
+          Kernel: Linux 7.4 Final
+          Build time: $BUILD_TIME (Asia/Shanghai, UTC+8)
+          Source commit: $GITHUB_SHA
+          Services: AdGuard Home (manual DNS takeover), nlbwmon + Simplified Chinese LuCI, ShellCrash scripts (proxy cores installed by user)
+          Excluded: Mosquitto, DAE, Honk, WireGuard, Tailscale
+          EOF
+          cd release_out
+          sha256sum *.bin BUILD-INFO.txt > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenONU-F7005MV3-${{ github.run_number }}
+          path: release_out/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="f7005mv3-${BUILD_TIME}-r${GITHUB_RUN_NUMBER}"
+          TITLE="OpenONU F7005MV3 Linux 7.4 Final - ${BUILD_TIME}"
+          {
+            echo "## ZTE ZXHN F7005MV3"
+            echo
+            echo "- Profile: zte_f7005mv3"
+            echo "- SoC: ZX279133; NAND-UBI"
+            echo "- Kernel: Linux 7.4 Final"
+            echo "- Build time: ${BUILD_TIME} (Asia/Shanghai, UTC+8)"
+            echo "- Source commit: ${GITHUB_SHA}"
+            echo "- Includes: AdGuard Home, nlbwmon with Simplified Chinese LuCI, ShellCrash management scripts."
+            echo "- Excludes: Mosquitto, DAE, Honk, WireGuard, Tailscale."
+            echo "- Files: F7005MV3 sysupgrade image, BUILD-INFO and SHA256 checksums."
+            echo
+            echo "**Flashing warning:** back up optical calibration and board identity partitions (BOSA, RI, factory, reservearea, parameter tags, WLAN and usercfg). Never cross-flash another board or SoC."
+          } > release-notes.md
+          gh release create "$TAG" release_out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
