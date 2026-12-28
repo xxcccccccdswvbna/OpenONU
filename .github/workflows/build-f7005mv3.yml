@@ -8,7 +8,6 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/build-f7005mv3.yml"
-      - "configs/zte.config"
       - "configs/f7005mv3.config"
       - "files/**"
       - "target/linux/zte/**"
@@ -56,9 +55,9 @@ jobs:
           path: |
             dl
             .ccache
-          key: f7005mv3-${{ runner.os }}-${{ hashFiles('configs/zte.config', 'configs/f7005mv3.config', '.github/workflows/build-f7005mv3.yml') }}-${{ github.run_id }}
+          key: f7005mv3-${{ runner.os }}-${{ hashFiles('configs/f7005mv3.config', '.github/workflows/build-f7005mv3.yml') }}-${{ github.run_id }}
           restore-keys: |
-            f7005mv3-${{ runner.os }}-${{ hashFiles('configs/zte.config', 'configs/f7005mv3.config', '.github/workflows/build-f7005mv3.yml') }}-
+            f7005mv3-${{ runner.os }}-${{ hashFiles('configs/f7005mv3.config', '.github/workflows/build-f7005mv3.yml') }}-
             f7005mv3-${{ runner.os }}-
 
       - name: Install build dependencies
@@ -121,6 +120,26 @@ jobs:
             echo 'CONFIG_VERSION_HOME_URL="https://github.com/xxcccccccdswvbna/OpenONU"'
             echo "CONFIG_VERSION_NUMBER=\"$BUILD_TIME\""
           } > .config
+
+          # Exclude WireGuard defaults only in this F7005MV3 build workspace.
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("target/linux/zte/zx279133/target.mk")
+          lines = path.read_text().splitlines(keepends=True)
+          unwanted = {"kmod-wireguard \\", "wireguard-tools \\", "luci-proto-wireguard \\"}
+          found = set()
+          kept = []
+          for line in lines:
+              if line.strip() in unwanted:
+                  found.add(line.strip())
+                  continue
+              kept.append(line)
+          if found != unwanted:
+              raise SystemExit(f"WireGuard defaults mismatch; found: {sorted(found)}")
+          path.write_text("".join(kept))
+          print("Removed WireGuard defaults for this F7005MV3 build only.")
+          PY
+
           make defconfig
 
           assert_cfg() {
@@ -146,7 +165,7 @@ jobs:
           assert_cfg 'CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y'
           assert_cfg 'CONFIG_CCACHE=y'
 
-          for unwanted in dae honk tailscale wireguard-tools mosquitto-ssl; do
+          for unwanted in dae honk tailscale kmod-wireguard wireguard-tools luci-proto-wireguard rpcd-mod-wireguard mosquitto-ssl; do
             if grep -q "^CONFIG_PACKAGE_${unwanted}=y$" .config; then
               echo "Unexpected package enabled: ${unwanted}"
               exit 1
@@ -159,6 +178,89 @@ jobs:
             grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config || true
             exit 1
           }
+          echo "=== WireGuard exclusion check ==="
+          if grep -Ei '^CONFIG_PACKAGE_.*wireguard.*=y
+          grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config
+          echo "=== Selected F7005MV3 services ==="
+          grep -E '^(CONFIG_PACKAGE_(adguardhome|nlbwmon|luci-app-nlbwmon|luci-i18n-nlbwmon-zh-cn)=)' .config
+          echo "=== ShellCrash files ==="
+          ls -lh files/usr/bin/crash files/etc/ShellCrash/
+          echo "=== Firmware version ==="
+          grep '^CONFIG_VERSION_' .config
+
+      - name: Download sources
+        run: |
+          make download -j8 || make download -j1 V=s
+
+      - name: Compile firmware
+        run: |
+          ccache -z
+          env -u CI -u GITHUB_ACTIONS make -j"$(nproc)" || env -u CI -u GITHUB_ACTIONS make -j1 V=s
+          ccache --show-stats
+          df -h
+
+      - name: Validate and prepare firmware
+        run: |
+          set -eux
+          mkdir -p release_out
+          find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005mv3*squashfs-sysupgrade.bin' -exec cp -v {} release_out/ \;
+          IMAGE_COUNT="$(find release_out -maxdepth 1 -type f -name '*.bin' | wc -l)"
+          test "$IMAGE_COUNT" -eq 1 || {
+            echo "Expected exactly one F7005MV3 sysupgrade image, got $IMAGE_COUNT"
+            find bin/targets/zte/zx279133 -maxdepth 1 -type f -printf '%f\\n'
+            exit 1
+          }
+          cat > release_out/BUILD-INFO.txt <<EOF
+          Device: ZTE ZXHN F7005MV3
+          Profile: zte_f7005mv3
+          SoC: ZX279133
+          Flash: NAND-UBI
+          Kernel: Linux 7.4 Final
+          Build time: $BUILD_TIME (Asia/Shanghai, UTC+8)
+          Source commit: $GITHUB_SHA
+          Services: AdGuard Home (manual DNS takeover), nlbwmon + Simplified Chinese LuCI, ShellCrash scripts (proxy cores installed by user)
+          Excluded: Mosquitto, DAE, Honk, WireGuard, Tailscale
+          EOF
+          cd release_out
+          sha256sum *.bin BUILD-INFO.txt > SHA256SUMS.txt
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenONU-F7005MV3-${{ github.run_number }}
+          path: release_out/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="f7005mv3-${BUILD_TIME}-r${GITHUB_RUN_NUMBER}"
+          TITLE="OpenONU F7005MV3 Linux 7.4 Final - ${BUILD_TIME}"
+          {
+            echo "## ZTE ZXHN F7005MV3"
+            echo
+            echo "- Profile: zte_f7005mv3"
+            echo "- SoC: ZX279133; NAND-UBI"
+            echo "- Kernel: Linux 7.4 Final"
+            echo "- Build time: ${BUILD_TIME} (Asia/Shanghai, UTC+8)"
+            echo "- Source commit: ${GITHUB_SHA}"
+            echo "- Includes: AdGuard Home, nlbwmon with Simplified Chinese LuCI, ShellCrash management scripts."
+            echo "- Excludes: Mosquitto, DAE, Honk, WireGuard, Tailscale."
+            echo "- Files: F7005MV3 sysupgrade image, BUILD-INFO and SHA256 checksums."
+            echo
+            echo "**Flashing warning:** back up optical calibration and board identity partitions (BOSA, RI, factory, reservearea, parameter tags, WLAN and usercfg). Never cross-flash another board or SoC."
+          } > release-notes.md
+          gh release create "$TAG" release_out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
+ .config; then
+            echo "Unexpected WireGuard package remains enabled"
+            exit 1
+          fi
+          echo "No WireGuard packages selected."
           echo "=== Device profile ==="
           grep '^CONFIG_TARGET_DEVICE_zte_zx279133_DEVICE_.*=y$' .config
           echo "=== Selected F7005MV3 services ==="
