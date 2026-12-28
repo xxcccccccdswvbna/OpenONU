@@ -40,8 +40,7 @@ jobs:
           git push origin HEAD:main
           echo "updated=true" >> "$GITHUB_OUTPUT"
 
-      - name: Trigger F7005MV3 build after upstream update
-        if: steps.merge.outputs.updated == 'true'
+      - name: Trigger F7005MV3 daily build
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh workflow run build-f7005mv3.yml --ref main
