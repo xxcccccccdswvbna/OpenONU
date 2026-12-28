@@ -8,6 +8,7 @@ on:
       - ".github/workflows/build-f7005mv3.yml"
       - "configs/zte.config"
       - "configs/f7005mv3.config"
+      - "files/**"
       - "target/linux/zte/**"
       - "package/**"
       - "feeds.conf.default"
@@ -72,6 +73,29 @@ jobs:
           ./scripts/feeds update -i
           ./scripts/feeds install -a
 
+      - name: Stage ShellCrash scripts into firmware
+        run: |
+          set -eux
+          mkdir -p files/etc/ShellCrash files/usr/bin
+          curl -fL --retry 3 --retry-delay 2 \\
+            https://raw.githubusercontent.com/juewuy/ShellCrash/dev/ShellCrash.tar.gz \\
+            -o /tmp/ShellCrash.tar.gz
+          tar -tzf /tmp/ShellCrash.tar.gz | head -40
+          tar -xzf /tmp/ShellCrash.tar.gz -C files/etc/ShellCrash
+          test -s files/etc/ShellCrash/menu.sh
+          test -s files/etc/ShellCrash/init.sh
+          test -s files/etc/ShellCrash/start.sh
+          cat > files/usr/bin/crash <<'EOF'
+          #!/bin/sh
+          export CRASHDIR=/etc/ShellCrash
+          if [ ! -s "$CRASHDIR/configs/directories.env" ]; then
+            sh "$CRASHDIR/init.sh" || exit $?
+          fi
+          exec "$CRASHDIR/menu.sh" "$@"
+          EOF
+          chmod 0755 files/usr/bin/crash
+          echo "ShellCrash scripts staged; no proxy core binary bundled."
+
       - name: Configure only F7005MV3
         run: |
           BUILD_TIME="$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')"
@@ -111,7 +135,12 @@ jobs:
           assert_cfg 'CONFIG_PACKAGE_zte-pon-tools=y'
           assert_cfg 'CONFIG_PACKAGE_luci-app-zte-pon=y'
           assert_cfg 'CONFIG_PACKAGE_luci-theme-openonu=y'
-          assert_cfg 'CONFIG_PACKAGE_dae=y'
+          assert_cfg '# CONFIG_PACKAGE_dae is not set'
+          assert_cfg '# CONFIG_PACKAGE_dae-geoip is not set'
+          assert_cfg '# CONFIG_PACKAGE_dae-geosite is not set'
+          assert_cfg '# CONFIG_PACKAGE_luci-lib-daeuniverse is not set'
+          assert_cfg '# CONFIG_PACKAGE_luci-app-dae is not set'
+          assert_cfg '# CONFIG_PACKAGE_luci-i18n-daeuniverse-zh-cn is not set'
           assert_cfg 'CONFIG_PACKAGE_adguardhome=y'
           assert_cfg 'CONFIG_PACKAGE_nlbwmon=y'
           assert_cfg 'CONFIG_PACKAGE_luci-app-nlbwmon=y'
@@ -167,7 +196,7 @@ jobs:
           Kernel: Linux 7.4 Final
           Build time: $BUILD_TIME (Asia/Shanghai, UTC+8)
           Source commit: $GITHUB_SHA
-          Services: AdGuard Home (installed, no automatic DNS takeover), nlbwmon + Simplified Chinese LuCI, Mosquitto MQTT broker, upstream DAE; Honk/WireGuard/Tailscale excluded
+          Services: AdGuard Home (installed, no automatic DNS takeover), nlbwmon + Simplified Chinese LuCI, Mosquitto MQTT broker, ShellCrash management scripts (core not bundled); DAE/Honk/WireGuard/Tailscale excluded
           EOF
           cd release_out
           sha256sum *.bin BUILD-INFO.txt > SHA256SUMS.txt
@@ -187,7 +216,7 @@ jobs:
           - Kernel: Linux 7.4 Final
           - Build time: ${BUILD_TIME} (Asia/Shanghai, UTC+8)
           - Source commit: ${GITHUB_SHA}
-          - Includes: upstream ZTE PON/NPU stack and upstream DAE, AdGuard Home (installed without automatic DNS takeover), nlbwmon with Simplified Chinese LuCI, and Mosquitto MQTT broker. Honk, WireGuard, and Tailscale are excluded.
+          - Includes: upstream ZTE PON/NPU stack and AdGuard Home (installed without automatic DNS takeover), nlbwmon with Simplified Chinese LuCI, Mosquitto MQTT broker, and ShellCrash management scripts. DAE, Honk, WireGuard, and Tailscale are excluded. ShellCrash Mihomo/Sing-box core binaries are not bundled; install/select a core after flashing.
           - This release contains only the F7005MV3 sysupgrade image, build information, and SHA256 checksums.
 
           **Flashing warning:** back up optical calibration and board identity partitions (BOSA, RI, factory, reservearea, parameter tags, WLAN and usercfg). Never cross-flash another board or SoC.
