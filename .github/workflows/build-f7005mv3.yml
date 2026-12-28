@@ -121,12 +121,7 @@ jobs:
             echo "CONFIG_VERSION_NUMBER=\"$BUILD_TIME\""
           } > .config
 
-          # Exclude WireGuard defaults only in this F7005MV3 build workspace.
-          sed -i -e '/kmod-wireguard/d' -e '/wireguard-tools/d' -e '/luci-proto-wireguard/d' target/linux/zte/zx279133/target.mk
-          if grep -Ei 'kmod-wireguard|wireguard-tools|luci-proto-wireguard' target/linux/zte/zx279133/target.mk; then
-            echo "Failed to remove WireGuard defaults from F7005MV3 build workspace"
-            exit 1
-          fi
+          # Keep upstream ZX279133 WireGuard defaults; do not modify target.mk.
           make defconfig
           echo "=== WireGuard selections after defconfig ==="
           grep -Ei 'wireguard' .config || true
@@ -152,9 +147,12 @@ jobs:
           assert_cfg 'CONFIG_PACKAGE_nlbwmon=y'
           assert_cfg 'CONFIG_PACKAGE_luci-app-nlbwmon=y'
           assert_cfg 'CONFIG_PACKAGE_luci-i18n-nlbwmon-zh-cn=y'
+          assert_cfg 'CONFIG_PACKAGE_kmod-wireguard=y'
+          assert_cfg 'CONFIG_PACKAGE_wireguard-tools=y'
+          assert_cfg 'CONFIG_PACKAGE_luci-proto-wireguard=y'
           assert_cfg 'CONFIG_CCACHE=y'
 
-          for unwanted in dae honk tailscale kmod-wireguard wireguard-tools luci-proto-wireguard rpcd-mod-wireguard mosquitto-ssl; do
+          for unwanted in dae honk tailscale rpcd-mod-wireguard mosquitto-ssl; do
             if grep -q "^CONFIG_PACKAGE_${unwanted}=y$" .config; then
               echo "Unexpected package enabled: ${unwanted}"
               exit 1
